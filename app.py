@@ -1,47 +1,31 @@
 import os
 import random
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import List, Optional, Tuple
 
-import numpy as np
 import pandas as pd
 import pygame
-import streamlit as st
 
-# Suporte opcional a visualização 3D (PyDeck ou Plotly) sem quebrar se ausente
-try:
-    import pydeck as pdk
-    HAS_PYDECK = True
-except ImportError:
-    HAS_PYDECK = False
-
-try:
-    import plotly.graph_objects as go
-    HAS_PLOTLY = True
-except ImportError:
-    HAS_PLOTLY = False
-
-
-# ==============================================================================
-# CONFIGURAÇÕES E CONSTANTES DO JOGO
-# ==============================================================================
-GRID_COLS = 25
-GRID_ROWS = 21
-CELL_SIZE = 26
-HUD_HEIGHT = 48
-WINDOW_WIDTH = GRID_COLS * CELL_SIZE
-WINDOW_HEIGHT = GRID_ROWS * CELL_SIZE + HUD_HEIGHT
+# Configurações da janela e grade
+CELL_SIZE = 28
+GRID_COLS = 24
+GRID_ROWS = 18
+HUD_HEIGHT = 52
+WIDTH = GRID_COLS * CELL_SIZE
+HEIGHT = GRID_ROWS * CELL_SIZE + HUD_HEIGHT
 FPS = 10
+HISTORY_FILE = "historico_partidas.csv"
 
-SNAKE_PALETTES: List[Tuple[str, Tuple[int, int, int], Tuple[int, int, int]]] = [
-    ("Esmeralda", (34, 197, 94), (21, 128, 61)),
-    ("Ciano Elétrico", (34, 211, 238), (8, 145, 178)),
-    ("Âmbar Solar", (251, 191, 36), (217, 119, 6)),
-    ("Ametista", (192, 132, 252), (126, 34, 206)),
-    ("Coral Neon", (251, 113, 133), (225, 29, 72)),
+SNAKE_COLORS: List[Tuple[str, Tuple[int, int, int], Tuple[int, int, int]]] = [
+    ("Verde Esmeralda", (74, 222, 128), (22, 163, 74)),
+    ("Azul Ciano", (56, 189, 248), (2, 132, 199)),
+    ("Amarelo Ouro", (253, 224, 71), (202, 138, 4)),
+    ("Roxo Neon", (216, 180, 254), (147, 51, 234)),
+    ("Laranja Vivo", (251, 146, 60), (234, 88, 12)),
 ]
 
-FRUIT_TYPES: List[Tuple[str, Tuple[int, int, int]]] = [
+FRUITS: List[Tuple[str, Tuple[int, int, int]]] = [
     ("Maçã", (239, 68, 68)),
     ("Mirtilo", (59, 130, 246)),
     ("Banana", (250, 204, 21)),
@@ -50,34 +34,9 @@ FRUIT_TYPES: List[Tuple[str, Tuple[int, int, int]]] = [
     ("Laranja", (249, 115, 22)),
 ]
 
-# Labirinto fixo (1 = parede, 0 = livre). Bordas são paredes.
-BASE_MAZE: List[List[int]] = [
-    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
-    [1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1],
-    [1,0,1,1,0,1,1,1,0,1,0,1,0,1,0,1,1,1,0,1,1,0,1,0,1],
-    [1,0,1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1,0,1,0,1],
-    [1,0,1,0,1,1,0,1,0,1,1,1,0,1,1,1,0,1,0,1,1,0,1,0,1],
-    [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1],
-    [1,0,1,1,0,1,0,1,1,0,1,1,0,1,1,0,1,1,0,1,0,1,1,0,1],
-    [1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1],
-    [1,1,1,0,1,1,1,0,1,1,0,1,0,1,0,1,1,0,1,1,1,0,1,1,1],
-    [1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1],
-    [1,0,1,1,0,1,1,0,0,0,1,1,0,1,1,0,0,0,1,1,0,1,1,0,1],
-    [1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1],
-    [1,1,1,0,1,1,1,0,1,1,0,1,0,1,0,1,1,0,1,1,1,0,1,1,1],
-    [1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1],
-    [1,0,1,1,0,1,0,1,1,0,1,1,0,1,1,0,1,1,0,1,0,1,1,0,1],
-    [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1],
-    [1,0,1,0,1,1,0,1,0,1,1,1,0,1,1,1,0,1,0,1,1,0,1,0,1],
-    [1,0,1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1,0,1,0,1],
-    [1,0,1,1,0,1,1,1,0,1,0,1,0,1,0,1,1,1,0,1,1,0,1,0,1],
-    [1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1],
-    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
-]
-
 
 @dataclass
-class Fruit:
+class FruitItem:
     col: int
     row: int
     name: str
@@ -85,186 +44,153 @@ class Fruit:
 
 
 @dataclass
-class GameState:
+class SnakeGame:
     snake: List[Tuple[int, int]] = field(default_factory=list)
     direction: Tuple[int, int] = (1, 0)
-    next_direction: Tuple[int, int] = (1, 0)
-    palette_idx: int = 0
+    queued_direction: Tuple[int, int] = (1, 0)
+    color_index: int = 0
     score: int = 0
-    fruits: List[Fruit] = field(default_factory=list)
+    fruits: List[FruitItem] = field(default_factory=list)
     game_over: bool = False
-    death_reason: str = ""
-    steps: int = 0
+    recorded_end: bool = False
+    history_df: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(
+            columns=["data_hora", "pontuacao", "tamanho_final", "cor_cobrinha"]
+        )
+    )
 
-    def reset(self, keep_palette: bool = True) -> None:
-        p_idx = self.palette_idx if keep_palette else 0
-        self.snake = [(12, 9), (11, 9), (10, 9)]
-        self.direction = (1, 0)
-        self.next_direction = (1, 0)
-        self.palette_idx = p_idx
-        self.score = 0
-        self.fruits = []
-        self.game_over = False
-        self.death_reason = ""
-        self.steps = 0
-        self.ensure_fruits(count=3)
+    def __post_init__(self) -> None:
+        self.load_history()
+        self.reset(keep_color=False)
 
-    def cycle_color(self) -> None:
-        self.palette_idx = (self.palette_idx + 1) % len(SNAKE_PALETTES)
+    def load_history(self) -> None:
+        if os.path.exists(HISTORY_FILE):
+            try:
+                loaded = pd.read_csv(HISTORY_FILE)
+                expected_cols = ["data_hora", "pontuacao", "tamanho_final", "cor_cobrinha"]
+                if list(loaded.columns) == expected_cols:
+                    self.history_df = loaded
+            except Exception:
+                pass
+
+    def save_run_to_history(self) -> None:
+        if self.recorded_end:
+            return
+        new_row = pd.DataFrame(
+            [
+                {
+                    "data_hora": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "pontuacao": self.score,
+                    "tamanho_final": len(self.snake),
+                    "cor_cobrinha": self.color_name,
+                }
+            ]
+        )
+        self.history_df = pd.concat([self.history_df, new_row], ignore_index=True)
+        self.recorded_end = True
+        try:
+            self.history_df.to_csv(HISTORY_FILE, index=False)
+        except Exception:
+            pass
 
     @property
-    def palette_name(self) -> str:
-        return SNAKE_PALETTES[self.palette_idx][0]
+    def best_score(self) -> int:
+        if self.history_df.empty or "pontuacao" not in self.history_df.columns:
+            return self.score
+        return max(self.score, int(self.history_df["pontuacao"].max()))
+
+    @property
+    def color_name(self) -> str:
+        return SNAKE_COLORS[self.color_index][0]
 
     @property
     def head_color(self) -> Tuple[int, int, int]:
-        return SNAKE_PALETTES[self.palette_idx][1]
+        return SNAKE_COLORS[self.color_index][1]
 
     @property
     def body_color(self) -> Tuple[int, int, int]:
-        return SNAKE_PALETTES[self.palette_idx][2]
+        return SNAKE_COLORS[self.color_index][2]
 
-    def is_wall(self, col: int, row: int) -> bool:
-        if row < 0 or row >= GRID_ROWS or col < 0 or col >= GRID_COLS:
-            return True
-        return BASE_MAZE[row][col] == 1
+    def cycle_color(self) -> None:
+        self.color_index = (self.color_index + 1) % len(SNAKE_COLORS)
 
-    def occupied_cells(self) -> set:
-        occ = set(self.snake)
-        for f in self.fruits:
-            occ.add((f.col, f.row))
-        return occ
+    def reset(self, keep_color: bool = True) -> None:
+        idx = self.color_index if keep_color else 0
+        center_c = GRID_COLS // 2
+        center_r = GRID_ROWS // 2
+        self.snake = [(center_c, center_r), (center_c - 1, center_r), (center_c - 2, center_r)]
+        self.direction = (1, 0)
+        self.queued_direction = (1, 0)
+        self.color_index = idx
+        self.score = 0
+        self.fruits = []
+        self.game_over = False
+        self.recorded_end = False
+        self.spawn_fruits(target_count=3)
 
-    def spawn_fruit(self) -> Optional[Fruit]:
-        occ = self.occupied_cells()
-        free_cells = [
+    def set_direction(self, dx: int, dy: int) -> None:
+        if (dx, dy) != (-self.direction[0], -self.direction[1]):
+            self.queued_direction = (dx, dy)
+
+    def spawn_fruits(self, target_count: int = 3) -> None:
+        occupied = set(self.snake) | {(f.col, f.row) for f in self.fruits}
+        available = [
             (c, r)
             for r in range(GRID_ROWS)
             for c in range(GRID_COLS)
-            if not self.is_wall(c, r) and (c, r) not in occ
+            if (c, r) not in occupied
         ]
-        if not free_cells:
-            return None
-        col, row = random.choice(free_cells)
-        name, color = random.choice(FRUIT_TYPES)
-        return Fruit(col=col, row=row, name=name, color=color)
+        random.shuffle(available)
+        while len(self.fruits) < target_count and available:
+            col, row = available.pop()
+            name, color = random.choice(FRUITS)
+            self.fruits.append(FruitItem(col=col, row=row, name=name, color=color))
 
-    def ensure_fruits(self, count: int = 3) -> None:
-        while len(self.fruits) < count:
-            f = self.spawn_fruit()
-            if f is None:
-                break
-            self.fruits.append(f)
-
-    def queue_direction(self, dx: int, dy: int) -> None:
-        # Evita inversão direta de 180 graus sobre o próprio pescoço
-        if (dx, dy) != (-self.direction[0], -self.direction[1]):
-            self.next_direction = (dx, dy)
-
-    def step(self) -> None:
+    def update(self) -> None:
         if self.game_over:
             return
 
-        self.direction = self.next_direction
+        self.direction = self.queued_direction
         head_c, head_r = self.snake[0]
-        new_c = head_c + self.direction[0]
-        new_r = head_r + self.direction[1]
-
-        # Se bater em parede do labirinto, desvia ou bloqueia sem encerrar por colisão própria
-        # (Regra solicitada: "quando colidir com ela mesma o jogo se encerra")
-        if self.is_wall(new_c, new_r):
-            # Tenta deslizar perpendicularmente se possível, senão aguarda nova direção
-            perp_options = [
-                (self.direction[1], self.direction[0]),
-                (-self.direction[1], -self.direction[0]),
-            ]
-            moved = False
-            for pdx, pdy in perp_options:
-                tc, tr = head_c + pdx, head_r + pdy
-                if not self.is_wall(tc, tr) and (tc, tr) not in self.snake[:-1]:
-                    self.direction = (pdx, pdy)
-                    self.next_direction = (pdx, pdy)
-                    new_c, new_r = tc, tr
-                    moved = True
-                    break
-            if not moved:
-                return
-
+        # Movimentação contínua nas bordas (wrap-around) para focar na colisão com o próprio corpo
+        new_c = (head_c + self.direction[0]) % GRID_COLS
+        new_r = (head_r + self.direction[1]) % GRID_ROWS
         new_head = (new_c, new_r)
 
-        # Verifica se vai comer fruta
-        eaten_fruit: Optional[Fruit] = None
-        for f in self.fruits:
-            if (f.col, f.row) == new_head:
-                eaten_fruit = f
+        eaten: Optional[FruitItem] = None
+        for fruit in self.fruits:
+            if (fruit.col, fruit.row) == new_head:
+                eaten = fruit
                 break
 
-        will_grow = eaten_fruit is not None
-        body_to_check = self.snake if will_grow else self.snake[:-1]
-
-        # Colisão com a própria cobrinha encerra o jogo
-        if new_head in body_to_check:
+        body_check = self.snake if eaten is not None else self.snake[:-1]
+        if new_head in body_check:
             self.game_over = True
-            self.death_reason = "A cobrinha colidiu com o próprio corpo!"
+            self.save_run_to_history()
             return
 
         self.snake.insert(0, new_head)
-        self.steps += 1
-
-        if eaten_fruit is not None:
+        if eaten is not None:
             self.score += 1
-            self.fruits.remove(eaten_fruit)
-            self.ensure_fruits(count=3)
+            self.fruits.remove(eaten)
+            self.spawn_fruits(target_count=3)
         else:
             self.snake.pop()
 
 
-def build_3d_dataframe(state: GameState) -> pd.DataFrame:
-    """Gera um DataFrame Pandas com coordenadas 3D (X, Y, Z/Altura) de paredes, cobrinha e frutas."""
-    rows = []
-    for r in range(GRID_ROWS):
-        for c in range(GRID_COLS):
-            if state.is_wall(c, r):
-                rows.append({
-                    "col": c,
-                    "row": r,
-                    "z_altura": 2.5,
-                    "tipo": "Labirinto (Parede)",
-                    "detalhe": "Bloqueio",
-                })
-
-    for idx, (c, r) in enumerate(state.snake):
-        is_head = idx == 0
-        rows.append({
-            "col": c,
-            "row": r,
-            "z_altura": 1.6 if is_head else 1.0,
-            "tipo": "Cobrinha (Cabeça)" if is_head else "Cobrinha (Corpo)",
-            "detalhe": f"{state.palette_name} #{idx + 1}",
-        })
-
-    for f in state.fruits:
-        rows.append({
-            "col": f.col,
-            "row": f.row,
-            "z_altura": 1.3,
-            "tipo": "Fruta",
-            "detalhe": f.name,
-        })
-
-    return pd.DataFrame(rows)
-
-
-def render_pygame_window(state: GameState) -> None:
-    """Executa o loop interativo do Pygame com setas, tecla A (cor) e tecla B (reiniciar)."""
-    os.environ.setdefault("SDL_VIDEO_WINDOW_POS", "80,80")
+def run_game() -> None:
     pygame.init()
-    pygame.display.set_caption("Labirinto das Cobrinhas — Setas: Mover | A: Cor | B: Reiniciar")
-    screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
+    pygame.display.set_caption("Jogo da Cobrinha — Setas: Mover | A: Cor | B: Reiniciar")
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
     clock = pygame.time.Clock()
+
     font_hud = pygame.font.SysFont("arial", 18, bold=True)
-    font_over = pygame.font.SysFont("arial", 28, bold=True)
-    font_sub = pygame.font.SysFont("arial", 16, bold=False)
+    font_title = pygame.font.SysFont("arial", 34, bold=True)
+    font_info = pygame.font.SysFont("arial", 19, bold=False)
+    font_btn = pygame.font.SysFont("arial", 20, bold=True)
+
+    game = SnakeGame()
+    restart_btn_rect = pygame.Rect(WIDTH // 2 - 110, HEIGHT // 2 + 48, 220, 44)
 
     running = True
     while running:
@@ -273,84 +199,91 @@ def render_pygame_window(state: GameState) -> None:
                 running = False
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_UP:
-                    state.queue_direction(0, -1)
+                    game.set_direction(0, -1)
                 elif event.key == pygame.K_DOWN:
-                    state.queue_direction(0, 1)
+                    game.set_direction(0, 1)
                 elif event.key == pygame.K_LEFT:
-                    state.queue_direction(-1, 0)
+                    game.set_direction(-1, 0)
                 elif event.key == pygame.K_RIGHT:
-                    state.queue_direction(1, 0)
+                    game.set_direction(1, 0)
                 elif event.key == pygame.K_a:
-                    state.cycle_color()
+                    game.cycle_color()
                 elif event.key == pygame.K_b:
-                    state.reset(keep_palette=True)
+                    game.reset(keep_color=True)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if game.game_over and restart_btn_rect.collidepoint(event.pos):
+                    game.reset(keep_color=True)
 
-        state.step()
+        game.update()
 
-        # Fundo e HUD superior
+        # Fundo e barra superior de placar
         screen.fill((15, 23, 42))
-        pygame.draw.rect(screen, (30, 41, 59), (0, 0, WINDOW_WIDTH, HUD_HEIGHT))
-        hud_text = (
-            f"Placar: {state.score}   |   Cor [A]: {state.palette_name}   |   "
-            f"Tamanho: {len(state.snake)}   |   Reiniciar [B]"
-        )
-        screen.blit(font_hud.render(hud_text, True, (248, 250, 252)), (14, 13))
+        pygame.draw.rect(screen, (30, 41, 59), (0, 0, WIDTH, HUD_HEIGHT))
+        pygame.draw.line(screen, (51, 65, 85), (0, HUD_HEIGHT), (WIDTH, HUD_HEIGHT), 2)
 
-        # Desenho do labirinto e pisos
+        hud_str = (
+            f"Placar: {game.score}   |   Recorde: {game.best_score}   |   "
+            f"Cor [A]: {game.color_name}   |   Reiniciar [B]"
+        )
+        screen.blit(font_hud.render(hud_str, True, (248, 250, 252)), (14, 15))
+
+        # Grade sutil do tabuleiro
         for r in range(GRID_ROWS):
             for c in range(GRID_COLS):
-                rect = pygame.Rect(
+                cell_rect = pygame.Rect(
                     c * CELL_SIZE,
                     HUD_HEIGHT + r * CELL_SIZE,
                     CELL_SIZE,
                     CELL_SIZE,
                 )
-                if state.is_wall(c, r):
-                    pygame.draw.rect(screen, (51, 65, 85), rect)
-                    pygame.draw.rect(screen, (71, 85, 105), rect, 1)
-                else:
-                    pygame.draw.rect(screen, (15, 23, 42), rect)
-                    pygame.draw.rect(screen, (23, 33, 54), rect, 1)
+                pygame.draw.rect(screen, (24, 35, 56), cell_rect, 1)
 
-        # Desenho das frutas variadas
-        for f in state.fruits:
-            cx = f.col * CELL_SIZE + CELL_SIZE // 2
-            cy = HUD_HEIGHT + f.row * CELL_SIZE + CELL_SIZE // 2
-            radius = CELL_SIZE // 2 - 3
-            pygame.draw.circle(screen, f.color, (cx, cy), radius)
+        # Frutas variadas
+        for fruit in game.fruits:
+            cx = fruit.col * CELL_SIZE + CELL_SIZE // 2
+            cy = HUD_HEIGHT + fruit.row * CELL_SIZE + CELL_SIZE // 2
+            pygame.draw.circle(screen, fruit.color, (cx, cy), CELL_SIZE // 2 - 4)
             pygame.draw.circle(screen, (255, 255, 255), (cx - 3, cy - 3), 2)
 
-        # Desenho da cobrinha
-        for idx, (c, r) in enumerate(state.snake):
+        # Cobrinha
+        for idx, (c, r) in enumerate(game.snake):
             seg_rect = pygame.Rect(
                 c * CELL_SIZE + 2,
                 HUD_HEIGHT + r * CELL_SIZE + 2,
                 CELL_SIZE - 4,
                 CELL_SIZE - 4,
             )
-            color = state.head_color if idx == 0 else state.body_color
-            pygame.draw.rect(screen, color, seg_rect, border_radius=6)
+            seg_color = game.head_color if idx == 0 else game.body_color
+            pygame.draw.rect(screen, seg_color, seg_rect, border_radius=6)
 
-        # Overlay de Fim de Jogo
-        if state.game_over:
-            overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT - HUD_HEIGHT), pygame.SRCALPHA)
-            overlay.fill((15, 23, 42, 200))
+        # Tela de Fim de Jogo com botão de reiniciar
+        if game.game_over:
+            overlay = pygame.Surface((WIDTH, HEIGHT - HUD_HEIGHT), pygame.SRCALPHA)
+            overlay.fill((15, 23, 42, 210))
             screen.blit(overlay, (0, HUD_HEIGHT))
 
-            msg_over = font_over.render("FIM DE JOGO", True, (248, 113, 113))
-            msg_reason = font_sub.render(state.death_reason, True, (226, 232, 240))
-            msg_score = font_sub.render(f"Pontuação final: {state.score}", True, (250, 204, 21))
-            msg_restart = font_sub.render(
-                "Pressione [B] na janela ou clique em Reiniciar no painel",
+            over_txt = font_title.render("FIM DE JOGO", True, (248, 113, 113))
+            score_txt = font_info.render(
+                f"Você colidiu com o próprio corpo! Pontuação: {game.score}",
+                True,
+                (241, 245, 249),
+            )
+            hint_txt = font_info.render(
+                "Clique no botão abaixo ou pressione a tecla [B]",
                 True,
                 (148, 163, 184),
             )
 
-            center_y = HUD_HEIGHT + (WINDOW_HEIGHT - HUD_HEIGHT) // 2
-            screen.blit(msg_over, msg_over.get_rect(center=(WINDOW_WIDTH // 2, center_y - 45)))
-            screen.blit(msg_reason, msg_reason.get_rect(center=(WINDOW_WIDTH // 2, center_y - 10)))
-            screen.blit(msg_score, msg_score.get_rect(center=(WINDOW_WIDTH // 2, center_y + 18)))
-            screen.blit(msg_restart, msg_restart.get_rect(center=(WINDOW_WIDTH // 2, center_y + 48)))
+            screen.blit(over_txt, over_txt.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 48)))
+            screen.blit(score_txt, score_txt.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 8)))
+            screen.blit(hint_txt, hint_txt.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 22)))
+
+            mouse_pos = pygame.mouse.get_pos()
+            hovered = restart_btn_rect.collidepoint(mouse_pos)
+            btn_color = (34, 197, 94) if hovered else (22, 163, 74)
+            pygame.draw.rect(screen, btn_color, restart_btn_rect, border_radius=8)
+            btn_label = font_btn.render("Reiniciar Jogo", True, (255, 255, 255))
+            screen.blit(btn_label, btn_label.get_rect(center=restart_btn_rect.center))
 
         pygame.display.flip()
         clock.tick(FPS)
@@ -358,132 +291,5 @@ def render_pygame_window(state: GameState) -> None:
     pygame.quit()
 
 
-# ==============================================================================
-# INTERFACE STREAMLIT + PANDAS + VISUALIZAÇÃO 3D
-# ==============================================================================
-def main() -> None:
-    st.set_page_config(
-        page_title="Labirinto das Cobrinhas (Streamlit + Pygame + 3D)",
-        page_icon="🐍",
-        layout="wide",
-    )
-
-    if "game_state" not in st.session_state:
-        gs = GameState()
-        gs.reset(keep_palette=False)
-        st.session_state.game_state = gs
-
-    state: GameState = st.session_state.game_state
-
-    st.title("🐍 Labirinto das Cobrinhas")
-    st.caption(
-        "Controles na janela Pygame: **Setas** movimentam a cobrinha | "
-        "**Tecla A** troca a cor da cobrinha | **Tecla B** reinicia o jogo."
-    )
-
-    # Placar e controles principais no Streamlit
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Placar", f"{state.score} pts")
-    c2.metric("Tamanho da Cobrinha", len(state.snake))
-    c3.metric("Cor Atual [A]", state.palette_name)
-    c4.metric("Status", "FIM DE JOGO" if state.game_over else "Em andamento")
-
-    btn_col1, btn_col2, btn_col3 = st.columns([1, 1, 2])
-    with btn_col1:
-        if st.button("🔄 Reiniciar", type="primary", use_container_width=True):
-            state.reset(keep_palette=True)
-            st.rerun()
-    with btn_col2:
-        if st.button("🎨 Trocar Cor [A]", use_container_width=True):
-            state.cycle_color()
-            st.rerun()
-    with btn_col3:
-        launch_pygame = st.button("🎮 Abrir Janela Interativa (Pygame)", use_container_width=True)
-
-    if state.game_over:
-        st.error(f"**FIM DE JOGO** — {state.death_reason} Pontuação: **{state.score}**.")
-        if st.button("🔁 Reiniciar Agora", key="restart_game_over", type="primary"):
-            state.reset(keep_palette=True)
-            st.rerun()
-
-    # Frutas ativas no labirinto
-    st.subheader("🍓 Frutas Variadas no Labirinto")
-    if state.fruits:
-        df_fruits = pd.DataFrame([
-            {"Fruta": f.name, "Coluna (X)": f.col, "Linha (Y)": f.row, "Valor": "1 pt"}
-            for f in state.fruits
-        ])
-        st.dataframe(df_fruits, use_container_width=True, hide_index=True)
-
-    # Visualização 3D com Pandas + coordenadas espaciais
-    st.subheader("🧊 Mapa 3D do Labirinto (Pandas 3D)")
-    df_3d = build_3d_dataframe(state)
-
-    if HAS_PLOTLY and not df_3d.empty:
-        color_map = {
-            "Labirinto (Parede)": "#475569",
-            "Cobrinha (Cabeça)": "#22c55e",
-            "Cobrinha (Corpo)": "#16a34a",
-            "Fruta": "#f97316",
-        }
-        fig = go.Figure()
-        for tipo, grupo in df_3d.groupby("tipo"):
-            fig.add_trace(
-                go.Scatter3d(
-                    x=grupo["col"],
-                    y=grupo["row"],
-                    z=grupo["z_altura"],
-                    mode="markers",
-                    name=tipo,
-                    text=grupo["detalhe"],
-                    marker=dict(
-                        size=9 if "Cobrinha" in tipo or "Fruta" in tipo else 6,
-                        color=color_map.get(tipo, "#38bdf8"),
-                        opacity=0.9,
-                    ),
-                )
-            )
-        fig.update_layout(
-            scene=dict(
-                xaxis_title="X (Coluna)",
-                yaxis_title="Y (Linha)",
-                zaxis_title="Z (Altura 3D)",
-            ),
-            height=420,
-            margin=dict(l=0, r=0, b=0, t=20),
-        )
-        st.plotly_chart(fig, use_container_width=True)
-    elif HAS_PYDECK and not df_3d.empty:
-        # Projeção em coordenadas locais escaladas para ColumnLayer 3D do PyDeck
-        df_deck = df_3d.copy()
-        df_deck["lon"] = -47.458 + df_deck["col"] * 0.0002
-        df_deck["lat"] = -23.501 - df_deck["row"] * 0.0002
-        df_deck["elev"] = df_deck["z_altura"] * 25.0
-        layer = pdk.Layer(
-            "ColumnLayer",
-            data=df_deck,
-            get_position=["lon", "lat"],
-            get_elevation="elev",
-            radius=8,
-            pickable=True,
-            auto_highlight=True,
-        )
-        view = pdk.ViewState(latitude=-23.503, longitude=-47.455, zoom=15, pitch=50)
-        st.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view))
-    else:
-        st.dataframe(df_3d.head(30), use_container_width=True, hide_index=True)
-
-    # Se o usuário clicou para abrir a janela Pygame local
-    if launch_pygame:
-        try:
-            render_pygame_window(state)
-            st.rerun()
-        except pygame.error as exc:
-            st.warning(
-                f"Não foi possível abrir a janela gráfica do Pygame neste ambiente ({exc}). "
-                "Execute localmente em um computador com interface gráfica para jogar com setas, A e B."
-            )
-
-
 if __name__ == "__main__":
-    main()
+    run_game()
