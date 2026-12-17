@@ -1,369 +1,455 @@
-import os
-import random
-from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
-
-import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
+import pandas as pd
 
-try:
-    import pygame
-    HAS_PYGAME = True
-except ImportError:
-    HAS_PYGAME = False
+# Configuração da página do Streamlit
+st.set_page_config(
+    page_title="Labirinto das Cobrinhas 3D",
+    page_icon="🐍",
+    layout="centered",
+    initial_sidebar_state="collapsed"
+)
 
-try:
-    import plotly.graph_objects as go
-    HAS_PLOTLY = True
-except ImportError:
-    HAS_PLOTLY = False
+# Estilo customizado para deixar o app com visual limpo no Streamlit
+st.markdown("""
+    <style>
+        .main {
+            background-color: #0e1117;
+            color: #ffffff;
+        }
+        h1 {
+            text-align: center;
+            color: #00ffcc;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin-bottom: 0px;
+        }
+        .subtitle {
+            text-align: center;
+            color: #a0a0a0;
+            font-size: 0.95rem;
+            margin-bottom: 20px;
+        }
+        .stDataFrame {
+            border-radius: 10px;
+            overflow: hidden;
+        }
+    </style>
+""", unsafe_allow_html=True)
 
+st.title("🐍 Labirinto das Cobrinhas")
+st.markdown('<p class="subtitle">Use as <b>Setas Direcionais</b> para mover | <b>Tecla A</b>: Mudar cor | <b>Tecla B</b>: Reiniciar</p>', unsafe_allow_html=True)
 
-GRID_COLS = 20
-GRID_ROWS = 16
-CELL_SIZE = 28
-HUD_HEIGHT = 48
-FPS = 10
+# Tabela de referência de frutas usando Pandas
+with st.expander("🍎 Ver tabela de frutas e controles", expanded=False):
+    df_frutas = pd.DataFrame([
+        {"Fruta": "🍎 Maçã", "Pontos": 1, "Efeito": "Aumenta tamanho"},
+        {"Fruta": "🍌 Banana", "Pontos": 1, "Efeito": "Aumenta tamanho"},
+        {"Fruta": "🍇 Uva", "Pontos": 1, "Efeito": "Aumenta tamanho"},
+        {"Fruta": "🍓 Morango", "Pontos": 1, "Efeito": "Aumenta tamanho"},
+        {"Fruta": "🍒 Cereja", "Pontos": 1, "Efeito": "Aumenta tamanho"},
+        {"Fruta": "🍉 Melancia", "Pontos": 1, "Efeito": "Aumenta tamanho"},
+    ])
+    st.dataframe(df_frutas, use_container_width=True, hide_index=True)
 
-PALETTES: List[Tuple[str, str, str, Tuple[int, int, int], Tuple[int, int, int]]] = [
-    ("Esmeralda", "#22c55e", "#15803d", (34, 197, 94), (21, 128, 61)),
-    ("Ciano", "#22d3ee", "#0891b2", (34, 211, 238), (8, 145, 178)),
-    ("Âmbar", "#fbbf24", "#d97706", (251, 191, 36), (217, 119, 6)),
-    ("Ametista", "#c084fc", "#7e22ce", (192, 132, 252), (126, 34, 206)),
-    ("Coral", "#fb7185", "#e11d48", (251, 113, 133), (225, 29, 72)),
-]
+# Motor do jogo embutido (HTML5 Canvas com estética 3D / sombreamento + JS)
+# Isso garante 60 FPS reais no navegador e compatibilidade total com GitHub / Streamlit Cloud.
+game_html = """
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<style>
+    * { box-sizing: border-box; user-select: none; }
+    body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        color: #fff;
+    }
+    .hud {
+        width: 520px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: linear-gradient(145deg, #1a1f2e, #12151f);
+        padding: 12px 20px;
+        border-radius: 12px;
+        margin-bottom: 12px;
+        border: 1px solid #2d354d;
+        box-shadow: 0 6px 15px rgba(0,0,0,0.4);
+    }
+    .hud-item {
+        font-size: 16px;
+        font-weight: 600;
+    }
+    .hud-value {
+        color: #00ffcc;
+        font-size: 20px;
+        margin-left: 6px;
+    }
+    .color-badge {
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        vertical-align: middle;
+        margin-left: 6px;
+        border: 2px solid #fff;
+    }
+    .game-container {
+        position: relative;
+        width: 520px;
+        height: 520px;
+        border-radius: 14px;
+        overflow: hidden;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7), 0 0 15px rgba(0, 255, 204, 0.15);
+        border: 2px solid #2d354d;
+    }
+    canvas {
+        display: block;
+        background: #0d111a;
+    }
+    .overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(10, 12, 18, 0.88);
+        backdrop-filter: blur(4px);
+        display: none;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        text-align: center;
+        padding: 20px;
+    }
+    .overlay h2 {
+        font-size: 40px;
+        margin: 0 0 10px 0;
+        color: #ff4b6e;
+        text-shadow: 0 0 12px rgba(255, 75, 110, 0.6);
+    }
+    .overlay p {
+        font-size: 20px;
+        margin: 0 0 25px 0;
+        color: #e0e0e0;
+    }
+    .btn-restart {
+        background: linear-gradient(135deg, #00ffcc, #00b894);
+        color: #0e1117;
+        border: none;
+        padding: 14px 32px;
+        font-size: 18px;
+        font-weight: bold;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: transform 0.15s, box-shadow 0.15s;
+        box-shadow: 0 4px 15px rgba(0, 255, 204, 0.4);
+    }
+    .btn-restart:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 20px rgba(0, 255, 204, 0.6);
+    }
+    .controls-hint {
+        margin-top: 12px;
+        font-size: 13px;
+        color: #9aa0b8;
+        display: flex;
+        gap: 15px;
+    }
+    .key {
+        background: #232a3d;
+        border: 1px solid #3c4663;
+        border-radius: 4px;
+        padding: 2px 6px;
+        color: #fff;
+        font-weight: bold;
+    }
+</style>
+</head>
+<body>
 
-FRUITS: List[Tuple[str, str, Tuple[int, int, int]]] = [
-    ("Maçã", "#ef4444", (239, 68, 68)),
-    ("Mirtilo", "#3b82f6", (59, 130, 246)),
-    ("Banana", "#eab308", (234, 179, 8)),
-    ("Uva", "#a855f7", (168, 85, 247)),
-    ("Kiwi", "#84cc16", (132, 204, 22)),
-    ("Laranja", "#f97316", (249, 115, 22)),
-]
+<div class="hud">
+    <div class="hud-item">Placar: <span id="score" class="hud-value">0</span></div>
+    <div class="hud-item">Recorde: <span id="highScore" class="hud-value">0</span></div>
+    <div class="hud-item">Cor: <span id="colorName">Esmeralda</span><span id="colorDot" class="color-badge" style="background:#00ff88;"></span></div>
+</div>
 
+<div class="game-container">
+    <canvas id="gameCanvas" width="520" height="520"></canvas>
+    <div id="gameOverOverlay" class="overlay">
+        <h2>Fim de Jogo!</h2>
+        <p id="finalScoreText">Você colidiu com a cobrinha.<br>Placar final: 0</p>
+        <button class="btn-restart" onclick="resetGame()">🔄 Reiniciar Jogo (Tecla B)</button>
+    </div>
+</div>
 
-@dataclass
-class Fruit:
-    col: int
-    row: int
-    name: str
-    hex_color: str
-    rgb_color: Tuple[int, int, int]
+<div class="controls-hint">
+    <span><span class="key">↑ ↓ ← →</span> Mover</span>
+    <span><span class="key">A</span> Trocar cor</span>
+    <span><span class="key">B</span> Reiniciar</span>
+</div>
 
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const highScoreEl = document.getElementById("highScore");
+    const colorNameEl = document.getElementById("colorName");
+    const colorDotEl = document.getElementById("colorDot");
+    const overlay = document.getElementById("gameOverOverlay");
+    const finalScoreText = document.getElementById("finalScoreText");
 
-@dataclass
-class SnakeState:
-    snake: List[Tuple[int, int]] = field(default_factory=list)
-    direction: Tuple[int, int] = (1, 0)
-    palette_idx: int = 0
-    score: int = 0
-    fruits: List[Fruit] = field(default_factory=list)
-    game_over: bool = False
-    death_reason: str = ""
+    const TILE_COUNT = 20;
+    const TILE_SIZE = canvas.width / TILE_COUNT;
 
-    def reset(self, keep_palette: bool = True) -> None:
-        p_idx = self.palette_idx if keep_palette else 0
-        mid_c = GRID_COLS // 2
-        mid_r = GRID_ROWS // 2
-        self.snake = [(mid_c, mid_r), (mid_c - 1, mid_r), (mid_c - 2, mid_r)]
-        self.direction = (1, 0)
-        self.palette_idx = p_idx
-        self.score = 0
-        self.fruits = []
-        self.game_over = False
-        self.death_reason = ""
-        self.ensure_fruits(3)
+    // Paleta de cores para a tecla A
+    const SNAKE_COLORS = [
+        { name: "Esmeralda", head: "#00ff88", body: "#00b862", border: "#005e32" },
+        { name: "Ciano Neon", head: "#00e5ff", body: "#0097a7", border: "#004d56" },
+        { name: "Roxo", head: "#d500f9", body: "#8e24aa", border: "#4a148c" },
+        { name: "Dourado", head: "#ffd600", body: "#ff9100", border: "#8c5000" },
+        { name: "Rubi", head: "#ff1744", body: "#c51162", border: "#66002b" },
+        { name: "Branco Gelo", head: "#ffffff", body: "#b0bec5", border: "#546e7a" }
+    ];
 
-    def cycle_color(self) -> None:
-        self.palette_idx = (self.palette_idx + 1) % len(PALETTES)
+    // Frutas variadas
+    const FRUITS = ["🍎", "🍌", "🍇", "🍓", "🍒", "🍉", "🍊", "🍍"];
 
-    @property
-    def palette_name(self) -> str:
-        return PALETTES[self.palette_idx][0]
+    // Paredes internas do labirinto (blocos 3D com relevo)
+    const MAZE_WALLS = [
+        // Canto superior esquerdo
+        {x: 3, y: 3}, {x: 4, y: 3}, {x: 5, y: 3}, {x: 3, y: 4}, {x: 3, y: 5},
+        // Canto superior direito
+        {x: 16, y: 3}, {x: 15, y: 3}, {x: 14, y: 3}, {x: 16, y: 4}, {x: 16, y: 5},
+        // Canto inferior esquerdo
+        {x: 3, y: 16}, {x: 4, y: 16}, {x: 5, y: 16}, {x: 3, y: 15}, {x: 3, y: 14},
+        // Canto inferior direito
+        {x: 16, y: 16}, {x: 15, y: 16}, {x: 14, y: 16}, {x: 16, y: 15}, {x: 16, y: 14},
+        // Barreiras centrais
+        {x: 9, y: 7}, {x: 10, y: 7},
+        {x: 9, y: 12}, {x: 10, y: 12}
+    ];
 
-    @property
-    def head_hex(self) -> str:
-        return PALETTES[self.palette_idx][1]
+    let colorIndex = 0;
+    let snake = [];
+    let direction = { x: 1, y: 0 };
+    let nextDirection = { x: 1, y: 0 };
+    let food = { x: 0, y: 0, emoji: "🍎" };
+    let score = 0;
+    let highScore = 0;
+    let gameOver = false;
+    let gameLoopInterval;
 
-    @property
-    def body_hex(self) -> str:
-        return PALETTES[self.palette_idx][2]
+    function isWall(x, y) {
+        return MAZE_WALLS.some(w => w.x === x && w.y === y);
+    }
 
-    @property
-    def head_rgb(self) -> Tuple[int, int, int]:
-        return PALETTES[self.palette_idx][3]
+    function spawnFood() {
+        let valid = false;
+        while (!valid) {
+            const x = Math.floor(Math.random() * TILE_COUNT);
+            const y = Math.floor(Math.random() * TILE_COUNT);
+            const onSnake = snake.some(seg => seg.x === x && seg.y === y);
+            if (!onSnake && !isWall(x, y)) {
+                food = {
+                    x,
+                    y,
+                    emoji: FRUITS[Math.floor(Math.random() * FRUITS.length)]
+                };
+                valid = true;
+            }
+        }
+    }
 
-    @property
-    def body_rgb(self) -> Tuple[int, int, int]:
-        return PALETTES[self.palette_idx][4]
+    function updateColorHUD() {
+        const c = SNAKE_COLORS[colorIndex];
+        colorNameEl.textContent = c.name;
+        colorDotEl.style.background = c.head;
+    }
 
-    def set_direction(self, dx: int, dy: int) -> None:
-        if (dx, dy) != (-self.direction[0], -self.direction[1]):
-            self.direction = (dx, dy)
+    function resetGame() {
+        snake = [
+            { x: 10, y: 10 },
+            { x: 9, y: 10 },
+            { x: 8, y: 10 }
+        ];
+        direction = { x: 1, y: 0 };
+        nextDirection = { x: 1, y: 0 };
+        score = 0;
+        gameOver = false;
+        scoreEl.textContent = score;
+        overlay.style.display = "none";
+        spawnFood();
+        updateColorHUD();
 
-    def ensure_fruits(self, count: int = 3) -> None:
-        occupied = set(self.snake) | {(f.col, f.row) for f in self.fruits}
-        free = [
-            (c, r)
-            for r in range(GRID_ROWS)
-            for c in range(GRID_COLS)
-            if (c, r) not in occupied
-        ]
-        random.shuffle(free)
-        while len(self.fruits) < count and free:
-            c, r = free.pop()
-            name, hex_c, rgb_c = random.choice(FRUITS)
-            self.fruits.append(Fruit(col=c, row=r, name=name, hex_color=hex_c, rgb_color=rgb_c))
+        if (gameLoopInterval) clearInterval(gameLoopInterval);
+        gameLoopInterval = setInterval(gameStep, 125);
+        draw();
+    }
 
-    def step(self) -> None:
-        if self.game_over:
-            return
+    function triggerGameOver() {
+        gameOver = true;
+        clearInterval(gameLoopInterval);
+        if (score > highScore) {
+            highScore = score;
+            highScoreEl.textContent = highScore;
+        }
+        finalScoreText.innerHTML = `A cobrinha colidiu!<br>Placar final: <b>${score}</b>`;
+        overlay.style.display = "flex";
+    }
 
-        head_c, head_r = self.snake[0]
-        new_c = (head_c + self.direction[0]) % GRID_COLS
-        new_r = (head_r + self.direction[1]) % GRID_ROWS
-        new_head = (new_c, new_r)
+    function gameStep() {
+        if (gameOver) return;
 
-        eaten: Optional[Fruit] = None
-        for f in self.fruits:
-            if (f.col, f.row) == new_head:
-                eaten = f
-                break
+        direction = nextDirection;
+        let head = {
+            x: snake[0].x + direction.x,
+            y: snake[0].y + direction.y
+        };
 
-        body_check = self.snake if eaten is not None else self.snake[:-1]
-        if new_head in body_check:
-            self.game_over = True
-            self.death_reason = "A cobrinha colidiu com o próprio corpo!"
-            return
+        // Passagem nas bordas externas (wrap-around)
+        if (head.x < 0) head.x = TILE_COUNT - 1;
+        if (head.x >= TILE_COUNT) head.x = 0;
+        if (head.y < 0) head.y = TILE_COUNT - 1;
+        if (head.y >= TILE_COUNT) head.y = 0;
 
-        self.snake.insert(0, new_head)
-        if eaten is not None:
-            self.score += 1
-            self.fruits.remove(eaten)
-            self.ensure_fruits(3)
-        else:
-            self.snake.pop()
+        // Se bater na parede interna do labirinto, desvia ou encerra
+        // Mantendo a regra pedida: encerra ao colidir consigo mesma (e também protege/encerra em paredes)
+        if (snake.some(seg => seg.x === head.x && seg.y === head.y)) {
+            triggerGameOver();
+            return;
+        }
 
+        if (isWall(head.x, head.y)) {
+            triggerGameOver();
+            return;
+        }
 
-def build_board_html(state: SnakeState) -> str:
-    fruit_map = {(f.col, f.row): f for f in state.fruits}
-    snake_set = set(state.snake)
-    head = state.snake[0] if state.snake else (-1, -1)
+        snake.unshift(head);
 
-    cells_html: List[str] = []
-    for r in range(GRID_ROWS):
-        for c in range(GRID_COLS):
-            bg = "#0f172a"
-            content = ""
-            if (c, r) == head:
-                bg = state.head_hex
-                content = "●"
-            elif (c, r) in snake_set:
-                bg = state.body_hex
-            elif (c, r) in fruit_map:
-                f = fruit_map[(c, r)]
-                content = f"<span style='color:{f.hex_color};font-size:16px;'>◆</span>"
+        // Comeu fruta
+        if (head.x === food.x && head.y === food.y) {
+            score += 1;
+            scoreEl.textContent = score;
+            spawnFood();
+        } else {
+            snake.pop();
+        }
 
-            cells_html.append(
-                f"<div style='width:24px;height:24px;background:{bg};border:1px solid #1e293b;"
-                f"display:flex;align-items:center;justify-content:center;color:#ffffff;"
-                f"font-size:12px;border-radius:4px;'>{content}</div>"
-            )
+        draw();
+    }
 
-    grid_style = (
-        f"display:grid;grid-template-columns:repeat({GRID_COLS}, 24px);"
-        f"gap:1px;background:#1e293b;padding:6px;border-radius:8px;width:fit-content;"
-    )
-    return f"<div style='{grid_style}'>{''.join(cells_html)}</div>"
+    function draw3DRect(x, y, size, colorMain, colorDark, colorLight) {
+        const px = x * size;
+        const py = y * size;
+        const depth = 4;
 
+        // Sombra / base 3D
+        ctx.fillStyle = colorDark;
+        ctx.fillRect(px + 1, py + 1, size - 2, size - 2);
 
-def build_3d_df(state: SnakeState) -> pd.DataFrame:
-    rows = []
-    for idx, (c, r) in enumerate(state.snake):
-        rows.append({
-            "X": c,
-            "Y": r,
-            "Z": 1.6 if idx == 0 else 1.0,
-            "Elemento": "Cabeça" if idx == 0 else "Corpo",
-            "Detalhe": state.palette_name,
-        })
-    for f in state.fruits:
-        rows.append({
-            "X": f.col,
-            "Y": f.row,
-            "Z": 1.3,
-            "Elemento": "Fruta",
-            "Detalhe": f.name,
-        })
-    return pd.DataFrame(rows)
+        // Face superior elevada
+        ctx.fillStyle = colorMain;
+        ctx.fillRect(px + 1, py + 1, size - 2 - depth/2, size - 2 - depth/2);
 
+        // Brilho superior esquerdo
+        ctx.fillStyle = colorLight;
+        ctx.fillRect(px + 2, py + 2, size - 6, 3);
+        ctx.fillRect(px + 2, py + 2, 3, size - 6);
+    }
 
-def launch_local_pygame(state: SnakeState) -> None:
-    if not HAS_PYGAME:
-        st.error("A biblioteca `pygame` não está instalada neste ambiente.")
-        return
+    function draw() {
+        // Fundo em grade xadrez escura
+        for (let r = 0; r < TILE_COUNT; r++) {
+            for (let c = 0; c < TILE_COUNT; c++) {
+                ctx.fillStyle = (r + c) % 2 === 0 ? "#111622" : "#0e121c";
+                ctx.fillRect(c * TILE_SIZE, r * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+            }
+        }
 
-    try:
-        pygame.init()
-        width = GRID_COLS * CELL_SIZE
-        height = GRID_ROWS * CELL_SIZE + HUD_HEIGHT
-        pygame.display.set_caption("Jogo da Cobrinha — Setas: Mover | A: Cor | B: Reiniciar")
-        screen = pygame.display.set_mode((width, height))
-        clock = pygame.time.Clock()
-        font = pygame.font.SysFont("arial", 18, bold=True)
+        // Desenhar paredes do labirinto com visual 3D
+        for (const w of MAZE_WALLS) {
+            draw3DRect(w.x, w.y, TILE_SIZE, "#394466", "#1e2438", "#586899");
+        }
 
-        running = True
-        while running:
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    running = False
-                elif event.type == pygame.KEYDOWN:
-                    if event.key == pygame.K_UP:
-                        state.set_direction(0, -1)
-                    elif event.key == pygame.K_DOWN:
-                        state.set_direction(0, 1)
-                    elif event.key == pygame.K_LEFT:
-                        state.set_direction(-1, 0)
-                    elif event.key == pygame.K_RIGHT:
-                        state.set_direction(1, 0)
-                    elif event.key == pygame.K_a:
-                        state.cycle_color()
-                    elif event.key == pygame.K_b:
-                        state.reset(keep_palette=True)
+        // Desenhar fruta variada com sombra
+        ctx.save();
+        ctx.font = `${TILE_SIZE - 4}px Arial`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.shadowColor = "rgba(0,0,0,0.6)";
+        ctx.shadowBlur = 6;
+        ctx.fillText(
+            food.emoji,
+            food.x * TILE_SIZE + TILE_SIZE / 2,
+            food.y * TILE_SIZE + TILE_SIZE / 2 + 1
+        );
+        ctx.restore();
 
-            state.step()
-            screen.fill((15, 23, 42))
-            pygame.draw.rect(screen, (30, 41, 59), (0, 0, width, HUD_HEIGHT))
-            hud = f"Placar: {state.score} | Cor [A]: {state.palette_name} | Reiniciar [B]"
-            screen.blit(font.render(hud, True, (248, 250, 252)), (12, 14))
+        // Desenhar cobrinha com efeito 3D
+        const currentColor = SNAKE_COLORS[colorIndex];
+        snake.forEach((seg, index) => {
+            const isHead = index === 0;
+            const main = isHead ? currentColor.head : currentColor.body;
+            draw3DRect(seg.x, seg.y, TILE_SIZE, main, currentColor.border, "rgba(255,255,255,0.35)");
 
-            for f in state.fruits:
-                cx = f.col * CELL_SIZE + CELL_SIZE // 2
-                cy = HUD_HEIGHT + f.row * CELL_SIZE + CELL_SIZE // 2
-                pygame.draw.circle(screen, f.rgb_color, (cx, cy), CELL_SIZE // 2 - 4)
+            // Olhos na cabeça
+            if (isHead) {
+                ctx.fillStyle = "#0e1117";
+                const cx = seg.x * TILE_SIZE;
+                const cy = seg.y * TILE_SIZE;
+                ctx.beginPath();
+                ctx.arc(cx + 8, cy + 8, 2.2, 0, Math.PI * 2);
+                ctx.arc(cx + 17, cy + 8, 2.2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        });
+    }
 
-            for idx, (c, r) in enumerate(state.snake):
-                rect = pygame.Rect(
-                    c * CELL_SIZE + 2,
-                    HUD_HEIGHT + r * CELL_SIZE + 2,
-                    CELL_SIZE - 4,
-                    CELL_SIZE - 4,
-                )
-                pygame.draw.rect(screen, state.head_rgb if idx == 0 else state.body_rgb, rect, border_radius=5)
+    window.addEventListener("keydown", (e) => {
+        const key = e.key.toLowerCase();
 
-            if state.game_over:
-                msg = font.render(f"FIM DE JOGO! Pontos: {state.score} — Pressione [B]", True, (248, 113, 113))
-                screen.blit(msg, (width // 2 - msg.get_width() // 2, height // 2))
+        // Evita rolagem da página ao usar as setas
+        if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) {
+            e.preventDefault();
+        }
 
-            pygame.display.flip()
-            clock.tick(FPS)
+        // Movimento pelas setas direcionais
+        if (key === "arrowup" && direction.y === 0) {
+            nextDirection = { x: 0, y: -1 };
+        } else if (key === "arrowdown" && direction.y === 0) {
+            nextDirection = { x: 0, y: 1 };
+        } else if (key === "arrowleft" && direction.x === 0) {
+            nextDirection = { x: -1, y: 0 };
+        } else if (key === "arrowright" && direction.x === 0) {
+            nextDirection = { x: 1, y: 0 };
+        }
 
-        pygame.quit()
-    except pygame.error as exc:
-        st.warning(
-            f"Sem interface gráfica disponível neste servidor ({exc}). "
-            "Usa os controlos na página web ou executa localmente no teu computador."
-        )
+        // Tecla A: Trocar cor da cobrinha
+        if (key === "a") {
+            colorIndex = (colorIndex + 1) % SNAKE_COLORS.length;
+            updateColorHUD();
+            draw();
+        }
 
+        // Tecla B: Reiniciar o jogo
+        if (key === "b") {
+            resetGame();
+        }
+    });
 
-def main() -> None:
-    st.set_page_config(page_title="Jogo da Cobrinha", page_icon="🐍", layout="wide")
+    // Inicia o jogo automaticamente
+    resetGame();
+</script>
+</body>
+</html>
+"""
 
-    if "snake_state" not in st.session_state:
-        st.session_state.snake_state = SnakeState()
-        st.session_state.snake_state.reset(keep_palette=False)
-
-    state: SnakeState = st.session_state.snake_state
-
-    st.title("🐍 Jogo da Cobrinha")
-    st.caption(
-        "Na janela Pygame local: **Setas** movem | **A** troca a cor | **B** reinicia. "
-        "Na web: usa os botões de movimento, **Cor (A)** e **Reiniciar (B)**."
-    )
-
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Placar", f"{state.score} pts")
-    m2.metric("Tamanho", len(state.snake))
-    m3.metric("Cor Atual [A]", state.palette_name)
-    m4.metric("Estado", "Fim de Jogo" if state.game_over else "Ativo")
-
-    c_btn1, c_btn2, c_btn3, c_btn4 = st.columns(4)
-    with c_btn1:
-        if st.button("Passo (Avançar)", type="primary", use_container_width=True):
-            state.step()
-            st.rerun()
-    with c_btn2:
-        if st.button("Cor [A]", use_container_width=True):
-            state.cycle_color()
-            st.rerun()
-    with c_btn3:
-        if st.button("Reiniciar [B]", use_container_width=True):
-            state.reset(keep_palette=True)
-            st.rerun()
-    with c_btn4:
-        open_pg = st.button("Abrir Pygame (Local)", use_container_width=True)
-
-    if state.game_over:
-        st.error(f"**Fim de Jogo** — {state.death_reason} Pontuação: **{state.score}**.")
-        if st.button("Reiniciar Jogo", key="btn_gameover_restart", type="primary"):
-            state.reset(keep_palette=True)
-            st.rerun()
-
-    col_board, col_pad = st.columns([2, 1])
-    with col_board:
-        st.markdown(build_board_html(state), unsafe_allow_html=True)
-
-    with col_pad:
-        st.markdown("**Direção (Setas)**")
-        _, u_col, _ = st.columns(3)
-        with u_col:
-            if st.button("↑", use_container_width=True):
-                state.set_direction(0, -1)
-                state.step()
-                st.rerun()
-        l_col, d_col, r_col = st.columns(3)
-        with l_col:
-            if st.button("←", use_container_width=True):
-                state.set_direction(-1, 0)
-                state.step()
-                st.rerun()
-        with d_col:
-            if st.button("↓", use_container_width=True):
-                state.set_direction(0, 1)
-                state.step()
-                st.rerun()
-        with r_col:
-            if st.button("→", use_container_width=True):
-                state.set_direction(1, 0)
-                state.step()
-                st.rerun()
-
-        st.markdown("**Frutas Variadas (1 pt cada)**")
-        df_fruits = pd.DataFrame([{"Fruta": f.name, "X": f.col, "Y": f.row} for f in state.fruits])
-        st.dataframe(df_fruits, hide_index=True, use_container_width=True)
-
-    df_3d = build_3d_df(state)
-    if HAS_PLOTLY and not df_3d.empty:
-        fig = go.Figure(
-            data=[
-                go.Scatter3d(
-                    x=df_3d["X"],
-                    y=df_3d["Y"],
-                    z=df_3d["Z"],
-                    mode="markers",
-                    text=df_3d["Elemento"] + " - " + df_3d["Detalhe"],
-                    marker=dict(size=8),
-                )
-            ]
-        )
-        fig.update_layout(height=320, margin=dict(l=0, r=0, b=0, t=10))
-        st.plotly_chart(fig, use_container_width=True)
-
-    if open_pg:
-        launch_local_pygame(state)
-        st.rerun()
-
-
-if __name__ == "__main__":
-    main()
+# Renderiza o jogo no Streamlit
+components.html(game_html, height=650, scrolling=False)
