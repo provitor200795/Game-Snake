@@ -43,15 +43,16 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-with st.expander("🍎 Ver tabela de frutas e controles", expanded=False):
+with st.expander("🍎 Ver tabela de frutas, riscos e controles", expanded=False):
     df_frutas = pd.DataFrame([
-        {"Fruta": "🍎 Maçã", "Pontos": 1, "Efeito": "+1 segmento"},
-        {"Fruta": "🍌 Banana", "Pontos": 1, "Efeito": "+1 segmento"},
-        {"Fruta": "🍇 Uva", "Pontos": 1, "Efeito": "+1 segmento"},
-        {"Fruta": "🍓 Morango", "Pontos": 1, "Efeito": "+1 segmento"},
-        {"Fruta": "🍒 Cereja", "Pontos": 1, "Efeito": "+1 segmento"},
-        {"Fruta": "🍉 Melancia", "Pontos": 1, "Efeito": "+1 segmento"},
-        {"Fruta": "🌟 Fruta Bônus", "Pontos": 3, "Efeito": "+3 segmentos (tempo limitado)"},
+        {"Item": "🍎 Maçã", "Pontos": 1, "Efeito": "+1 segmento"},
+        {"Item": "🍌 Banana", "Pontos": 1, "Efeito": "+1 segmento"},
+        {"Item": "🍇 Uva", "Pontos": 1, "Efeito": "+1 segmento"},
+        {"Item": "🍓 Morango", "Pontos": 1, "Efeito": "+1 segmento"},
+        {"Item": "🍒 Cereja", "Pontos": 1, "Efeito": "+1 segmento"},
+        {"Item": "🍉 Melancia", "Pontos": 1, "Efeito": "+1 segmento"},
+        {"Item": "🌟 Fruta Bônus", "Pontos": 3, "Efeito": "+3 segmentos (tempo limitado)"},
+        {"Item": "🟥 Bloco Móvel", "Pontos": 0, "Efeito": "Colisão encerra o jogo (Fases 2 e 3)"},
     ])
     st.dataframe(df_frutas, use_container_width=True, hide_index=True)
 
@@ -446,6 +447,11 @@ game_html = """
         border-color: rgba(255, 143, 163, 0.45);
         background: rgba(255, 75, 110, 0.08);
     }
+    .btn-reset-record.confirming {
+        color: #ffd166;
+        border-color: rgba(255, 209, 102, 0.65);
+        background: rgba(255, 209, 102, 0.12);
+    }
     @media (max-width: 400px) {
         .dpad {
             grid-template-columns: repeat(3, 46px);
@@ -494,7 +500,7 @@ game_html = """
         <!-- Tela de Início -->
         <div id="startOverlay" class="overlay active">
             <h2>Labirinto das Cobrinhas</h2>
-            <p>Cenário 26×26 com barreiras 3D, frutas bônus (+3 pts e +3 segmentos) e aceleração a partir de 10 frutas.</p>
+            <p>Cenário 26×26 com barreiras 3D, blocos móveis nas fases 2 e 3, frutas bônus e aceleração a partir de 10 frutas.</p>
 
             <div class="start-stage-box">
                 <span class="start-stage-title">Escolha a Fase Inicial:</span>
@@ -507,9 +513,9 @@ game_html = """
 
             <div class="start-rules">
                 <div>🕹️ <b>Mover:</b> Setas, deslize no mapa ou D-Pad</div>
-                <div>🌟 <b>Bônus:</b> A cada 5 frutas, ganha +3 pts e +3 segmentos</div>
+                <div>🟥 <b>Fases 2 e 3:</b> Blocos móveis patrulham o mapa</div>
+                <div>🌟 <b>Bônus:</b> A cada 5 frutas, +3 pts e +3 segmentos</div>
                 <div>⏸️ <b>Pausar:</b> Botão Pausar ou tecla <b>P</b></div>
-                <div>🎨 <b>Tecla A:</b> Troca cor • 🔄 <b>Tecla B:</b> Reinicia</div>
             </div>
             <button type="button" class="btn-secondary" onclick="cycleColor()">🎨 Cor atual: <span id="startColorLabel">Esmeralda</span></button>
             <button type="button" class="btn-primary" onclick="startNewGame()">▶ Iniciar Jogo</button>
@@ -558,7 +564,7 @@ game_html = """
             <span><span class="key">A</span> Trocar cor</span>
             <span><span class="key">B</span> Reiniciar</span>
         </div>
-        <button type="button" class="btn-reset-record" id="btnResetRecord" onclick="resetHighScore()" title="Zerar recorde salvo no navegador">
+        <button type="button" class="btn-reset-record" id="btnResetRecord" onclick="resetHighScore()" title="Clique duas vezes para zerar o recorde salvo no navegador">
             🗑 Zerar recorde
         </button>
     </div>
@@ -581,6 +587,7 @@ game_html = """
     const finalScoreText = document.getElementById("finalScoreText");
     const btnPause = document.getElementById("btnPause");
     const btnMute = document.getElementById("btnMute");
+    const btnResetRecord = document.getElementById("btnResetRecord");
     const bonusBanner = document.getElementById("bonusBanner");
     const bonusText = document.getElementById("bonusText");
     const bonusTimer = document.getElementById("bonusTimer");
@@ -594,6 +601,7 @@ game_html = """
     const BONUS_POINTS = 3;
     const BONUS_GROWTH_SEGMENTS = 3;
     const BONUS_DURATION_MS = 7000;
+    const RESET_CONFIRM_TIMEOUT_MS = 4000;
     const HIGH_SCORE_STORAGE_KEY = "labirinto_cobrinhas_high_score";
     const MUTE_STORAGE_KEY = "labirinto_cobrinhas_muted";
 
@@ -778,6 +786,17 @@ game_html = """
         {x: 13, y: 7}, {x: 12, y: 18}
     ];
 
+    const STAGE_MOVERS_BLUEPRINTS = {
+        1: [],
+        2: [
+            { x: 8, y: 11, vx: 1, vy: 0 }
+        ],
+        3: [
+            { x: 8, y: 10, vx: 1, vy: 0 },
+            { x: 16, y: 11, vx: 0, vy: 1 }
+        ]
+    };
+
     const STAGE_CONFIGS = {
         1: { walls: STAGE_1_WALLS, baseSpeedMs: 120 },
         2: { walls: STAGE_2_WALLS, baseSpeedMs: 110 },
@@ -814,17 +833,90 @@ game_html = """
     let food = { x: 18, y: 13, emoji: "🍎" };
     let bonusFood = null;
     let bonusCountdownInterval = null;
+    let movingBlocks = [];
     let pendingGrowth = 0;
     let fruitsEaten = 0;
     let score = 0;
     let highScore = loadHighScore();
+    let pendingResetConfirm = false;
+    let resetConfirmTimer = null;
     let gameState = "start";
     let gameLoopInterval;
 
     highScoreEl.textContent = highScore;
 
+    function updateResetRecordButton() {
+        if (pendingResetConfirm) {
+            btnResetRecord.textContent = "⚠️ Confirmar zerar recorde?";
+            btnResetRecord.classList.add("confirming");
+        } else {
+            btnResetRecord.textContent = "🗑 Zerar recorde";
+            btnResetRecord.classList.remove("confirming");
+        }
+    }
+
+    function cancelResetConfirmation() {
+        pendingResetConfirm = false;
+        if (resetConfirmTimer) {
+            clearTimeout(resetConfirmTimer);
+            resetConfirmTimer = null;
+        }
+        updateResetRecordButton();
+    }
+
+    function createStageMovers(stageNum) {
+        const list = STAGE_MOVERS_BLUEPRINTS[stageNum] || [];
+        return list.map(m => ({ ...m }));
+    }
+
+    function isMovingBlock(x, y) {
+        return movingBlocks.some(m => m.x === x && m.y === y);
+    }
+
+    function canMoverOccupy(x, y, moverIndex) {
+        if (x < 0 || x >= TILE_COUNT || y < 0 || y >= TILE_COUNT) return false;
+        if (isWall(x, y)) return false;
+        if (food.x === x && food.y === y) return false;
+        if (bonusFood && bonusFood.x === x && bonusFood.y === y) return false;
+        if (movingBlocks.some((other, idx) => idx !== moverIndex && other.x === x && other.y === y)) {
+            return false;
+        }
+        return true;
+    }
+
+    function advanceMovingBlocks() {
+        for (let i = 0; i < movingBlocks.length; i++) {
+            const m = movingBlocks[i];
+            let nx = m.x + m.vx;
+            let ny = m.y + m.vy;
+
+            if (!canMoverOccupy(nx, ny, i)) {
+                m.vx = -m.vx;
+                m.vy = -m.vy;
+                nx = m.x + m.vx;
+                ny = m.y + m.vy;
+                if (!canMoverOccupy(nx, ny, i)) {
+                    continue;
+                }
+            }
+            m.x = nx;
+            m.y = ny;
+        }
+    }
+
     function resetHighScore() {
         ensureAudioContext();
+        if (!pendingResetConfirm) {
+            pendingResetConfirm = true;
+            updateResetRecordButton();
+            if (resetConfirmTimer) clearTimeout(resetConfirmTimer);
+            resetConfirmTimer = setTimeout(() => {
+                cancelResetConfirmation();
+            }, RESET_CONFIRM_TIMEOUT_MS);
+            return;
+        }
+
+        cancelResetConfirmation();
         highScore = 0;
         highScoreEl.textContent = highScore;
         clearSavedHighScore();
@@ -859,7 +951,7 @@ game_html = """
             const y = Math.floor(Math.random() * TILE_COUNT);
             const onSnake = snake.some(seg => seg.x === x && seg.y === y);
             const onNormalFood = food.x === x && food.y === y;
-            if (!onSnake && !onNormalFood && !isWall(x, y)) {
+            if (!onSnake && !onNormalFood && !isWall(x, y) && !isMovingBlock(x, y)) {
                 bonusFood = {
                     x,
                     y,
@@ -1001,7 +1093,7 @@ game_html = """
             [{ x: 6, y: 13 }, { x: 5, y: 13 }, { x: 4, y: 13 }]
         ];
         for (const seq of candidates) {
-            if (!seq.some(pt => isWall(pt.x, pt.y))) {
+            if (!seq.some(pt => isWall(pt.x, pt.y) || isMovingBlock(pt.x, pt.y))) {
                 return seq;
             }
         }
@@ -1048,7 +1140,7 @@ game_html = """
             const y = Math.floor(Math.random() * TILE_COUNT);
             const onSnake = snake.some(seg => seg.x === x && seg.y === y);
             const onBonus = bonusFood && bonusFood.x === x && bonusFood.y === y;
-            if (!onSnake && !onBonus && !isWall(x, y)) {
+            if (!onSnake && !onBonus && !isWall(x, y) && !isMovingBlock(x, y)) {
                 food = {
                     x,
                     y,
@@ -1067,7 +1159,9 @@ game_html = """
     }
 
     function resetBoardState() {
+        cancelResetConfirmation();
         clearBonusFood();
+        movingBlocks = createStageMovers(currentStage);
         snake = findSafeSpawn();
         direction = { x: 1, y: 0 };
         nextDirection = { x: 1, y: 0 };
@@ -1119,6 +1213,8 @@ game_html = """
     function gameStep() {
         if (gameState !== "playing") return;
 
+        advanceMovingBlocks();
+
         direction = nextDirection;
         let head = {
             x: snake[0].x + direction.x,
@@ -1135,7 +1231,7 @@ game_html = """
             return;
         }
 
-        if (isWall(head.x, head.y)) {
+        if (isWall(head.x, head.y) || isMovingBlock(head.x, head.y)) {
             triggerGameOver();
             return;
         }
@@ -1167,6 +1263,12 @@ game_html = """
             pendingGrowth -= 1;
         } else {
             snake.pop();
+        }
+
+        if (snake.some(seg => isMovingBlock(seg.x, seg.y))) {
+            draw();
+            triggerGameOver();
+            return;
         }
 
         if (ateNormalFood || ateBonusFood) {
@@ -1215,6 +1317,10 @@ game_html = """
 
         for (const w of getActiveWalls()) {
             draw3DRect(w.x, w.y, TILE_SIZE, wallPalette.main, wallPalette.dark, wallPalette.light);
+        }
+
+        for (const m of movingBlocks) {
+            draw3DRect(m.x, m.y, TILE_SIZE, "#ff5c77", "#7a1c2e", "#ffa3b2");
         }
 
         ctx.save();
