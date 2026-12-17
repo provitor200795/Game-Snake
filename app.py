@@ -141,6 +141,7 @@ game_html = """
     .stage-buttons {
         display: flex;
         gap: 6px;
+        align-items: center;
     }
     .stage-btn {
         background: #1e263b;
@@ -161,6 +162,22 @@ game_html = """
         color: #0e1117;
         border-color: #00ffcc;
         box-shadow: 0 0 10px rgba(0, 255, 204, 0.35);
+    }
+    .mute-btn {
+        background: #1e2b2b;
+        color: #00ffcc;
+        border: 1px solid #2e5954;
+        border-radius: 7px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    .mute-btn.muted {
+        background: #2b1e24;
+        color: #ff7b93;
+        border-color: #613543;
     }
     .game-container {
         position: relative;
@@ -375,13 +392,14 @@ game_html = """
         <div class="hud-item">Cor: <span id="colorName">Esmeralda</span><span id="colorDot" class="color-badge" style="background:#00ff88;"></span></div>
     </div>
 
-    <div class="stage-bar" aria-label="Seletor de fases">
-        <span class="stage-label">Selecionar Fase:</span>
+    <div class="stage-bar" aria-label="Seletor de fases e som">
         <div class="stage-buttons">
-            <button type="button" class="stage-btn active" data-stage="1" onclick="selectStage(1)">Fase 1</button>
-            <button type="button" class="stage-btn" data-stage="2" onclick="selectStage(2)">Fase 2</button>
-            <button type="button" class="stage-btn" data-stage="3" onclick="selectStage(3)">Fase 3</button>
+            <span class="stage-label">Fase:</span>
+            <button type="button" class="stage-btn active" data-stage="1" onclick="selectStage(1)">1</button>
+            <button type="button" class="stage-btn" data-stage="2" onclick="selectStage(2)">2</button>
+            <button type="button" class="stage-btn" data-stage="3" onclick="selectStage(3)">3</button>
         </div>
+        <button type="button" class="mute-btn" id="btnMute" onclick="toggleMute()">🔊 Som: Ligado</button>
     </div>
 
     <div class="game-container" id="gameContainer">
@@ -461,12 +479,104 @@ game_html = """
     const startOverlay = document.getElementById("startOverlay");
     const gameOverOverlay = document.getElementById("gameOverOverlay");
     const finalScoreText = document.getElementById("finalScoreText");
+    const btnMute = document.getElementById("btnMute");
 
     const TILE_COUNT = 26;
     const TILE_SIZE = canvas.width / TILE_COUNT;
     const SPEEDUP_START_FRUITS = 10;
     const STEP_DECREMENT_MS = 3;
     const MIN_STEP_MS = 55;
+    const HIGH_SCORE_STORAGE_KEY = "labirinto_cobrinhas_high_score";
+    const MUTE_STORAGE_KEY = "labirinto_cobrinhas_muted";
+
+    // Web Audio API (efeitos simples sintetizados)
+    let audioCtx = null;
+    let isMuted = loadMutePref();
+
+    function loadMutePref() {
+        try {
+            return window.localStorage.getItem(MUTE_STORAGE_KEY) === "true";
+        } catch (err) {
+            return false;
+        }
+    }
+
+    function saveMutePref(muted) {
+        try {
+            window.localStorage.setItem(MUTE_STORAGE_KEY, String(muted));
+        } catch (err) {}
+    }
+
+    function ensureAudioContext() {
+        if (isMuted) return null;
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return null;
+        if (!audioCtx) {
+            audioCtx = new AudioContextClass();
+        }
+        if (audioCtx.state === "suspended") {
+            audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+    }
+
+    function updateMuteButton() {
+        btnMute.textContent = isMuted ? "🔇 Som: Mudo" : "🔊 Som: Ligado";
+        btnMute.classList.toggle("muted", isMuted);
+    }
+
+    function toggleMute() {
+        isMuted = !isMuted;
+        saveMutePref(isMuted);
+        updateMuteButton();
+        if (!isMuted) {
+            ensureAudioContext();
+            playTone(587.33, 0.08, "sine", 0.12);
+        }
+    }
+
+    function playTone(freq, duration, type = "sine", gainPeak = 0.14, delay = 0, endFreq = null) {
+        const ctxAudio = ensureAudioContext();
+        if (!ctxAudio) return;
+
+        const now = ctxAudio.currentTime + delay;
+        const osc = ctxAudio.createOscillator();
+        const gain = ctxAudio.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        if (endFreq !== null) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+        }
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(gainPeak, now + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(ctxAudio.destination);
+
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+    }
+
+    function playEatSound() {
+        playTone(523.25, 0.09, "triangle", 0.16, 0, 783.99);
+        playTone(783.99, 0.11, "sine", 0.14, 0.06, 1046.5);
+    }
+
+    function playColorSound() {
+        playTone(440, 0.07, "sine", 0.12, 0, 554.37);
+        playTone(659.25, 0.08, "triangle", 0.1, 0.05);
+    }
+
+    function playGameOverSound() {
+        playTone(311.13, 0.16, "sawtooth", 0.15, 0, 220);
+        playTone(220, 0.18, "sawtooth", 0.14, 0.14, 146.83);
+        playTone(146.83, 0.28, "triangle", 0.16, 0.3, 73.42);
+    }
+
+    updateMuteButton();
 
     const SNAKE_COLORS = [
         { name: "Esmeralda", head: "#00ff88", body: "#00b862", border: "#005e32" },
@@ -544,6 +654,22 @@ game_html = """
         3: { walls: STAGE_3_WALLS, baseSpeedMs: 100 }
     };
 
+    function loadHighScore() {
+        try {
+            const saved = window.localStorage.getItem(HIGH_SCORE_STORAGE_KEY);
+            const parsed = parseInt(saved, 10);
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+        } catch (err) {
+            return 0;
+        }
+    }
+
+    function saveHighScore(value) {
+        try {
+            window.localStorage.setItem(HIGH_SCORE_STORAGE_KEY, String(value));
+        } catch (err) {}
+    }
+
     let currentStage = 1;
     let colorIndex = 0;
     let snake = [];
@@ -551,9 +677,19 @@ game_html = """
     let nextDirection = { x: 1, y: 0 };
     let food = { x: 18, y: 13, emoji: "🍎" };
     let score = 0;
-    let highScore = 0;
-    let gameState = "start"; // "start" | "playing" | "gameover"
+    let highScore = loadHighScore();
+    let gameState = "start";
     let gameLoopInterval;
+
+    highScoreEl.textContent = highScore;
+
+    function syncHighScoreIfNeeded() {
+        if (score > highScore) {
+            highScore = score;
+            highScoreEl.textContent = highScore;
+            saveHighScore(highScore);
+        }
+    }
 
     function getCurrentIntervalMs() {
         const baseMs = STAGE_CONFIGS[currentStage].baseSpeedMs;
@@ -611,6 +747,7 @@ game_html = """
     }
 
     function selectStage(stageNum) {
+        ensureAudioContext();
         if (!STAGE_CONFIGS[stageNum]) return;
         currentStage = stageNum;
         syncStageButtons();
@@ -624,6 +761,7 @@ game_html = """
     }
 
     function setMoveDirection(dir) {
+        ensureAudioContext();
         if (gameState !== "playing") return;
         if (dir === "up" && direction.y === 0) nextDirection = { x: 0, y: -1 };
         else if (dir === "down" && direction.y === 0) nextDirection = { x: 0, y: 1 };
@@ -634,6 +772,7 @@ game_html = """
     function cycleColor() {
         colorIndex = (colorIndex + 1) % SNAKE_COLORS.length;
         updateColorHUD();
+        playColorSound();
         draw();
     }
 
@@ -669,6 +808,7 @@ game_html = """
         nextDirection = { x: 1, y: 0 };
         score = 0;
         scoreEl.textContent = score;
+        highScoreEl.textContent = highScore;
         spawnFood();
         updateColorHUD();
         syncStageButtons();
@@ -685,6 +825,7 @@ game_html = """
     }
 
     function startNewGame() {
+        ensureAudioContext();
         resetBoardState();
         gameState = "playing";
         startOverlay.classList.remove("active");
@@ -696,10 +837,8 @@ game_html = """
     function triggerGameOver() {
         gameState = "gameover";
         clearInterval(gameLoopInterval);
-        if (score > highScore) {
-            highScore = score;
-            highScoreEl.textContent = highScore;
-        }
+        playGameOverSound();
+        syncHighScoreIfNeeded();
         finalScoreText.innerHTML = `A cobrinha colidiu na <b>Fase ${currentStage}</b>!<br>Placar final: <b>${score}</b>`;
         gameOverOverlay.classList.add("active");
     }
@@ -733,6 +872,8 @@ game_html = """
         if (head.x === food.x && head.y === food.y) {
             score += 1;
             scoreEl.textContent = score;
+            playEatSound();
+            syncHighScoreIfNeeded();
             spawnFood();
             if (score >= SPEEDUP_START_FRUITS) {
                 rescheduleGameLoop();
@@ -837,6 +978,7 @@ game_html = """
     const SWIPE_THRESHOLD = 20;
 
     gameContainer.addEventListener("touchstart", (e) => {
+        ensureAudioContext();
         if (gameState !== "playing") return;
         if (e.touches.length === 1) {
             touchStartX = e.touches[0].clientX;
