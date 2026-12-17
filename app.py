@@ -100,14 +100,14 @@ game_html = """
         box-shadow: 0 6px 15px rgba(0,0,0,0.4);
     }
     .hud-item {
-        font-size: clamp(13px, 3.6vw, 15px);
+        font-size: clamp(12.5px, 3.4vw, 14.5px);
         font-weight: 600;
         display: flex;
         align-items: center;
     }
     .hud-value {
         color: #00ffcc;
-        font-size: clamp(16px, 4.2vw, 19px);
+        font-size: clamp(15px, 4vw, 18px);
         margin-left: 5px;
     }
     .color-badge {
@@ -371,6 +371,7 @@ game_html = """
         <div class="hud-item">Placar: <span id="score" class="hud-value">0</span></div>
         <div class="hud-item">Recorde: <span id="highScore" class="hud-value">0</span></div>
         <div class="hud-item">Fase: <span id="hudStage" class="hud-value">1</span></div>
+        <div class="hud-item">Vel: <span id="hudSpeed" class="hud-value">1.0x</span></div>
         <div class="hud-item">Cor: <span id="colorName">Esmeralda</span><span id="colorDot" class="color-badge" style="background:#00ff88;"></span></div>
     </div>
 
@@ -389,7 +390,7 @@ game_html = """
         <!-- Tela de Início -->
         <div id="startOverlay" class="overlay active">
             <h2>Labirinto das Cobrinhas</h2>
-            <p>Cenário 26×26 com barreiras 3D progressivas. Escolha a fase e coma frutas para somar +1 ponto.</p>
+            <p>Cenário 26×26 com barreiras 3D progressivas e aceleração a partir de 10 frutas.</p>
 
             <div class="start-stage-box">
                 <span class="start-stage-title">Escolha a Fase Inicial:</span>
@@ -402,9 +403,9 @@ game_html = """
 
             <div class="start-rules">
                 <div>🕹️ <b>Mover:</b> Setas, deslize no mapa ou D-Pad</div>
+                <div>⚡ <b>Velocidade:</b> Acelera a cada fruta a partir de 10 frutas</div>
                 <div>🎨 <b>Tecla A:</b> Troca a cor da cobrinha</div>
                 <div>🔄 <b>Tecla B:</b> Reinicia a partida</div>
-                <div>⚠️ <b>Fim de jogo:</b> Colidir consigo mesma ou em barreira</div>
             </div>
             <button type="button" class="btn-secondary" onclick="cycleColor()">🎨 Cor atual: <span id="startColorLabel">Esmeralda</span></button>
             <button type="button" class="btn-primary" onclick="startNewGame()">▶ Iniciar Jogo</button>
@@ -453,6 +454,7 @@ game_html = """
     const scoreEl = document.getElementById("score");
     const highScoreEl = document.getElementById("highScore");
     const hudStageEl = document.getElementById("hudStage");
+    const hudSpeedEl = document.getElementById("hudSpeed");
     const colorNameEl = document.getElementById("colorName");
     const colorDotEl = document.getElementById("colorDot");
     const startColorLabel = document.getElementById("startColorLabel");
@@ -462,6 +464,9 @@ game_html = """
 
     const TILE_COUNT = 26;
     const TILE_SIZE = canvas.width / TILE_COUNT;
+    const SPEEDUP_START_FRUITS = 10;
+    const STEP_DECREMENT_MS = 3;
+    const MIN_STEP_MS = 55;
 
     const SNAKE_COLORS = [
         { name: "Esmeralda", head: "#00ff88", body: "#00b862", border: "#005e32" },
@@ -474,7 +479,6 @@ game_html = """
 
     const FRUITS = ["🍎", "🍌", "🍇", "🍓", "🍒", "🍉", "🍊", "🍍"];
 
-    // Fase 1: Barreiras iniciais nos cantos, bordas internas e pilares centrais
     const STAGE_1_WALLS = [
         {x: 3, y: 3}, {x: 4, y: 3}, {x: 5, y: 3}, {x: 6, y: 3},
         {x: 3, y: 4}, {x: 3, y: 5}, {x: 3, y: 6},
@@ -501,7 +505,6 @@ game_html = """
         {x: 20, y: 13}, {x: 21, y: 13}
     ];
 
-    // Fase 2: Mais barreiras em L e corredores intermediários
     const STAGE_2_WALLS = [
         ...STAGE_1_WALLS,
         {x: 8, y: 7}, {x: 9, y: 7}, {x: 10, y: 7},
@@ -517,7 +520,6 @@ game_html = """
         {x: 12, y: 23}, {x: 13, y: 23}
     ];
 
-    // Fase 3: Labirinto denso com câmaras internas e passagens estreitas
     const STAGE_3_WALLS = [
         ...STAGE_2_WALLS,
         {x: 6, y: 6}, {x: 7, y: 6}, {x: 8, y: 6},
@@ -537,9 +539,9 @@ game_html = """
     ];
 
     const STAGE_CONFIGS = {
-        1: { walls: STAGE_1_WALLS, speed: 120 },
-        2: { walls: STAGE_2_WALLS, speed: 110 },
-        3: { walls: STAGE_3_WALLS, speed: 100 }
+        1: { walls: STAGE_1_WALLS, baseSpeedMs: 120 },
+        2: { walls: STAGE_2_WALLS, baseSpeedMs: 110 },
+        3: { walls: STAGE_3_WALLS, baseSpeedMs: 100 }
     };
 
     let currentStage = 1;
@@ -552,6 +554,30 @@ game_html = """
     let highScore = 0;
     let gameState = "start"; // "start" | "playing" | "gameover"
     let gameLoopInterval;
+
+    function getCurrentIntervalMs() {
+        const baseMs = STAGE_CONFIGS[currentStage].baseSpeedMs;
+        if (score < SPEEDUP_START_FRUITS) {
+            return baseMs;
+        }
+        const extraFruits = score - SPEEDUP_START_FRUITS + 1;
+        return Math.max(MIN_STEP_MS, baseMs - extraFruits * STEP_DECREMENT_MS);
+    }
+
+    function updateSpeedHUD() {
+        const baseMs = STAGE_CONFIGS[currentStage].baseSpeedMs;
+        const currentMs = getCurrentIntervalMs();
+        const multiplier = (baseMs / currentMs).toFixed(1);
+        hudSpeedEl.textContent = `${multiplier}x`;
+    }
+
+    function rescheduleGameLoop() {
+        if (gameLoopInterval) clearInterval(gameLoopInterval);
+        if (gameState === "playing") {
+            gameLoopInterval = setInterval(gameStep, getCurrentIntervalMs());
+        }
+        updateSpeedHUD();
+    }
 
     function getActiveWalls() {
         return STAGE_CONFIGS[currentStage].walls;
@@ -646,6 +672,7 @@ game_html = """
         spawnFood();
         updateColorHUD();
         syncStageButtons();
+        updateSpeedHUD();
     }
 
     function showStartScreen() {
@@ -662,9 +689,7 @@ game_html = """
         gameState = "playing";
         startOverlay.classList.remove("active");
         gameOverOverlay.classList.remove("active");
-
-        if (gameLoopInterval) clearInterval(gameLoopInterval);
-        gameLoopInterval = setInterval(gameStep, STAGE_CONFIGS[currentStage].speed);
+        rescheduleGameLoop();
         draw();
     }
 
@@ -709,6 +734,11 @@ game_html = """
             score += 1;
             scoreEl.textContent = score;
             spawnFood();
+            if (score >= SPEEDUP_START_FRUITS) {
+                rescheduleGameLoop();
+            } else {
+                updateSpeedHUD();
+            }
         } else {
             snake.pop();
         }
